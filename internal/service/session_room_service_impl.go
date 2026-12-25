@@ -40,7 +40,7 @@ func (s *sessionRoomService) DeleteByID(ctx context.Context, id string) error {
 	return s.sessionRoomRepo.DeleteById(ctx, id)
 }
 
-func (s *sessionRoomService) DeleteAllMessages(ctx context.Context, sessionRoomId string, ignoreFirstMessage bool) error {
-	return s.chatRepo.DeleteAllMessages(ctx, sessionRoomId, ignoreFirstMessage)
+func (s *sessionRoomService) DeleteAllMessages(ctx context.Context, sessionRoomId, newDetailedContext string, ignoreFirstMessage bool) error {
+	return s.chatRepo.DeleteAllMessages(ctx, sessionRoomId, newDetailedContext, ignoreFirstMessage)
 }
 

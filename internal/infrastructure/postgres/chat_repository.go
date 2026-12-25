@@ -5,8 +5,11 @@ import (
 	"ai-tutor-backend/internal/log"
 	"ai-tutor-backend/internal/models"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
@@ -106,8 +109,29 @@ func (c *ChatRepository) Create(ctx context.Context, chat *models.Chat) error {
 
 }
 
-func (c *ChatRepository) DeleteAllMessages(ctx context.Context, sessionId string, ignoreFirstMessage bool) error {
+func (c *ChatRepository) DeleteAllMessages(ctx context.Context, sessionId, newDetailedContext string, ignoreFirstMessage bool) error {
 	var query string 
+
+	tx, err := c.db.BeginTx(ctx, pgx.TxOptions{})
+
+	if err != nil {
+		return apperr.Internal(fmt.Errorf("chat repository delete all messages function (when initiate transaction): %w", err))
+	}
+
+	defer func() error{
+		if p := recover(); p != nil {
+			_ = tx.Rollback(ctx)
+			return apperr.Internal(fmt.Errorf("chat repository delete all messages function (during transactions): %w", err))
+		}
+		
+		if err != nil {
+			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone){
+				return apperr.Internal(fmt.Errorf("chat repository delete all messages function (during transactions): %w", err))
+			}
+		}
+
+		return nil 
+	}() 
 
 	if ignoreFirstMessage {
 		query = "DELETE FROM chats WHERE session_room_id = $1 AND id != (SELECT id FROM chats WHERE session_room_id = $1 ORDER BY created_at ASC LIMIT 1)"
@@ -115,11 +139,22 @@ func (c *ChatRepository) DeleteAllMessages(ctx context.Context, sessionId string
 		query = "DELETE FROM chats WHERE session_room_id = $1"
 	}
 	
-	_, err := c.db.Exec(ctx, query, sessionId)
+	_, err = tx.Exec(ctx, query, sessionId)
 
-	c.logger.Debug("Executed chat insert query", zap.Error(err))
+	c.logger.Debug("Executed delete all messages query", zap.Error(err))
+
 	if err != nil {
 		return apperr.Internal(fmt.Errorf("chat repository delete all messages function: %w", err) )
+	}
+
+	if newDetailedContext != "" {
+		query = "UPDATE session_rooms SET detailed_context = $1 WHERE id = $2"
+		_, err = tx.Exec(ctx, query, newDetailedContext, sessionId)
+		c.logger.Debug("Executed update session room detailed context query", zap.Error(err))
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return apperr.Internal(fmt.Errorf("chat repository error: %w", err) )
 	}
 
 	return nil 

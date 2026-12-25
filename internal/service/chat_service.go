@@ -1,11 +1,11 @@
 package service
 
 import (
-	"ai-tutor-backend/internal/models"
+	"ai-tutor-backend/internal/dto"
 	"context"
 )
 
 type ChatService interface {
-	ChatStream(ctx context.Context, sessionId string, message string, systemPrompt string, onChunk func(id string, chunk string) error, onFinish func(string) error, saveRequestMessage bool) error
-	FindRecentMessages(ctx context.Context, sessionId string, numLastMessages int32) ([]*models.Chat, error)
+	AddInitialQuestion(ctx context.Context, sessionId string) (string, error)
+	SendToAi(ctx context.Context, userResponse, sessionId string, aiConfig *dto.AiConfigDto) (*dto.EnglishEvaluationResponseDto, error)
 }

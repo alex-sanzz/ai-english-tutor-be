@@ -13,6 +13,7 @@ type ConfigApp struct {
 	GoogleAuth GoogleAuthConfig `mapstructure:"google-auth"`
 	OpenAi     OpenAiConfig     `mapstructure:"openai"`
 	AssemblyAi AssemblyAiConfig `mapstructure:"assemblyai"`
+	Supabase SupabaseConfig `mapstructure:"supabase"`
 	LogLevel   string 			`mapstructure:"log_level"`
 }
 
@@ -52,6 +53,11 @@ type OpenAiConfig struct {
 	MaxTokens   int64     `mapstructure:"max_tokens"`
 }
 
+type SupabaseConfig struct {
+	Url string `mapstructure:"url"`
+	Key string `mapstructure:"key"`
+}
+
 type AssemblyAiConfig struct {
 	ApiKey  string `mapstructure:"api_key"`
 	BaseUrl string `mapstructure:"base_url"`
@@ -69,3 +75,5 @@ type JwtConfig struct {
 type AppConfig struct {
 	PackageName string `mapstructure:"package_name"`
 }
+
+

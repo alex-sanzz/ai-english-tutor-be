@@ -3,6 +3,7 @@ package handler
 import (
 	"ai-tutor-backend/internal/apperr"
 	"ai-tutor-backend/internal/dto"
+	"ai-tutor-backend/internal/infrastructure/sse"
 	"ai-tutor-backend/internal/log"
 	"ai-tutor-backend/internal/models"
 	"ai-tutor-backend/internal/usecase"
@@ -16,23 +17,23 @@ import (
 
 type SessionRoomHandler struct {
 	sessionRoomUseCase *usecase.SessionRoomUseCase
-	logger log.Logger
+	logger             log.Logger
+	sseBroker          *sse.SseBroker
 }
 
-func (h *SessionRoomHandler) initiateLogger(c context.Context) (log.Logger){
+func (h *SessionRoomHandler) initiateLogger(c context.Context) log.Logger {
 	return h.logger.FromContext(c)
 }
 
-
-func NewSessionRoomHandler(sessionRoomUseCase *usecase.SessionRoomUseCase, log log.Logger) *SessionRoomHandler{
+func NewSessionRoomHandler(sessionRoomUseCase *usecase.SessionRoomUseCase, sseBroker *sse.SseBroker, log log.Logger) *SessionRoomHandler {
 	return &SessionRoomHandler{
 		sessionRoomUseCase: sessionRoomUseCase,
-		logger: log,
+		logger:             log,
+		sseBroker:          sseBroker,
 	}
 }
 
-
-func (h *SessionRoomHandler) FindAllTopics(c *gin.Context ){
+func (h *SessionRoomHandler) FindAllTopics(c *gin.Context) {
 	logger := h.initiateLogger(c.Request.Context())
 
 	roomType := c.Query("roomType")
@@ -55,11 +56,9 @@ func (h *SessionRoomHandler) FindAllTopics(c *gin.Context ){
 
 	c.JSON(200, rooms)
 
-
-
 }
 
-func (h *SessionRoomHandler) CreateSessionRoom(c *gin.Context){
+func (h *SessionRoomHandler) CreateSessionRoom(c *gin.Context) {
 	logger := h.initiateLogger(c.Request.Context())
 
 	var room dto.CreateSessionRoomRequest
@@ -67,7 +66,7 @@ func (h *SessionRoomHandler) CreateSessionRoom(c *gin.Context){
 	if err := c.Bind(&room); err != nil {
 		logger.Error("session room handler create session room error", zap.Error(err))
 		writeError(c, apperr.BadRequest("400", "check the fields", err))
-		return 
+		return
 	}
 
 	userId, exist := c.Get("userId")
@@ -75,7 +74,7 @@ func (h *SessionRoomHandler) CreateSessionRoom(c *gin.Context){
 	if !exist {
 		logger.Error("session room handler create session room error", zap.Error(fmt.Errorf("user id is not found, after passing auth middleware")))
 		writeError(c, apperr.Unauthorized("401", "unauthorized", fmt.Errorf("user id is not found, after passing auth middleware")))
-		return 
+		return
 	}
 
 	createdRoom, err := h.sessionRoomUseCase.CreateSessionRoom(c.Request.Context(), userId.(string), room.RoomType, room.Icon, room.Topic, room.DetailedContext)
@@ -83,14 +82,14 @@ func (h *SessionRoomHandler) CreateSessionRoom(c *gin.Context){
 	if err != nil {
 		logger.Error("session room handler create session room error", zap.Error(err))
 		writeError(c, err)
-		return 
+		return
 	}
 
 	c.JSON(201, createdRoom)
 
 }
 
-func (h *SessionRoomHandler) DeleteSessionRoom(c *gin.Context){
+func (h *SessionRoomHandler) DeleteSessionRoom(c *gin.Context) {
 	logger := h.initiateLogger(c.Request.Context())
 
 	id := c.Param("id")
@@ -100,34 +99,44 @@ func (h *SessionRoomHandler) DeleteSessionRoom(c *gin.Context){
 	if err != nil {
 		logger.Error("session room handler delete session room error", zap.Error(err))
 		writeError(c, err)
-		return 
+		return
 	}
 
 	c.JSON(204, nil)
 
-
 }
 
-func (h *SessionRoomHandler) DeleteAllMessages(c *gin.Context){
+func (h *SessionRoomHandler) DeleteAllMessages(c *gin.Context) {
 	logger := h.initiateLogger(c.Request.Context())
 
 	id := c.Param("id")
 	ignoreFirstMessage := c.Query("ignoreFirstMessage")
+	newDetailedContext := c.Query("detailedContext")
 
 	parsedBool, err := strconv.ParseBool(ignoreFirstMessage)
 
-	if err != nil {
-		logger.Error("session room handler delete all messages error", zap.Error(err))
-		writeError(c, err)
-		return 
+	if newDetailedContext == "" {
+		parsedBool = false
 	}
 
-	err = h.sessionRoomUseCase.DeleteAllMessages(c.Request.Context(), id, parsedBool)
+	if err != nil {
+		logger.Error("session room handler delete all messages error", zap.Error(err))
+		writeError(c, err)
+		return
+	}
+
+	err = h.sessionRoomUseCase.DeleteAllMessages(c.Request.Context(), id, newDetailedContext, parsedBool)
 
 	if err != nil {
 		logger.Error("session room handler delete all messages error", zap.Error(err))
 		writeError(c, err)
-		return 
+		return
+	}
+
+	if newDetailedContext == "" {
+		_ = h.sseBroker.SendEvent(id, dto.SseChatMessageRequest{
+			Type: "reset-message",
+		})
 	}
 
 	c.JSON(204, nil)

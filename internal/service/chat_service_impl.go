@@ -1,107 +1,156 @@
 package service
 
 import (
-	"ai-tutor-backend/internal/apperr"
 	"ai-tutor-backend/internal/config"
+	"ai-tutor-backend/internal/dto"
 	"ai-tutor-backend/internal/infrastructure"
 	"ai-tutor-backend/internal/log"
 	"ai-tutor-backend/internal/models"
 	"ai-tutor-backend/internal/repository"
 	"context"
 	"fmt"
-	
+
+	"strconv"
+	"strings"
+
 	"time"
 
-	"github.com/google/uuid"
 )
 
 type chatService struct {
 	aiChatClient infrastructure.AiChatClient
 	chatRepo repository.ChatRepository
+	roomRepo repository.SessionRoomRepository
 	logger log.Logger
-	aiCfg config.AiConfig
+	cfg *config.AiConfig
 }
 
-func NewChatService(client infrastructure.AiChatClient, chatRepo repository.ChatRepository, logger log.Logger, aiCfg config.AiConfig) *chatService {
+func NewChatService(chatRepo repository.ChatRepository, aiChatClient infrastructure.AiChatClient, roomRepo repository.SessionRoomRepository, logger log.Logger, cfg *config.AiConfig) *chatService{
 	return &chatService{
-		aiChatClient: client,
 		chatRepo: chatRepo,
+		aiChatClient: aiChatClient,
+		roomRepo: roomRepo,
 		logger: logger,
-		aiCfg: aiCfg,
+		cfg: cfg,
 	}
 }
 
-func (s *chatService) ChatStream(ctx context.Context, sessionId string, message string, systemPrompt string, onChunk func(id string, chunk string) error, onFinish func(string) error, saveRequestMessage bool) error {
-	gotMessageTime := time.Now()
-	messageId := uuid.New().String()
-	chats, err := s.chatRepo.FindRecentMessages(ctx, sessionId, 10)
+func (s *chatService) AddInitialQuestion(ctx context.Context, sessionId string) (string, error){
+
+	exist, err := s.chatRepo.CheckIfExist(ctx, sessionId)
+
 	if err != nil {
-		return fmt.Errorf("chat service chat stream error: %w", err)
-	}
-	messages := make([]*models.Chat, 0, len(chats) + 1)
-
-	for _, chat := range chats {
-		messages = append(messages, chat)
+		return "", fmt.Errorf("chat service impl add initial question method error: %w", err)
 	}
 
-	messages = append(messages, &models.Chat{
-		Message: message,
+	if exist {
+		return "", nil
+	}
+
+	room, err := s.roomRepo.FindById(ctx, sessionId)
+	
+	if err != nil {
+		return "", fmt.Errorf("chat service impl add initial question method error: %w", err)
+	}
+
+	initialResponse := ""
+	systemPrompt := ""
+
+	switch room.RoomType {
+		case "basic":
+			initialResponse = "the topic is " + room.Topic + ", give me first question, that can help the user practice english. Just ask the question, don't say anything beside the question"
+			systemPrompt = "Just straight to the question"
+		case "roleplay":
+			initialResponse = "the scenario roleplay is " + room.Topic + ", give me first question, that stimulate the roleplay that i had given. Just ask the question, don't say anything beside the question"
+			systemPrompt = "Just straight to the question"
+	}
+
+
+	question, err := s.aiChatClient.GenerateAnswer(ctx, systemPrompt, initialResponse, nil)
+	if err != nil {
+		return "", fmt.Errorf("chat service impl add initial question method error: %w", err)
+	}
+
+	err = s.chatRepo.Create(ctx, &models.Chat{
+		Message: question,
 		SessionRoomId: sessionId,
-		Role: "user",
-		ReceivedTime: gotMessageTime,
-		CreatedAt: gotMessageTime,
-		UpdatedAt: gotMessageTime,
+		Role: "assistant",
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
 	})
 
-	// - alternative_version: {{alternative_version}}   // TRUE or FALSE
-    //                             - alternative_count: {{alternative_count}}       // number (e.g., 1, 2, 3)
-    //                             - cultural_context: {{cultural_context}}         // "UK", "US", "International", "Business"
+	if err != nil {
+		return "", fmt.Errorf("chat service impl add initial question method error: %w", err)
+	}
 
+	return question, nil
+}
+
+func (s *chatService) SendToAi(ctx context.Context, userResponse, sessionId string, aiConfig *dto.AiConfigDto) (*dto.EnglishEvaluationResponseDto, error){
+
+	userTimeResponse := time.Now()
+
+	room, err := s.roomRepo.FindById(ctx, sessionId)
+
+	if err != nil {
+		return nil, fmt.Errorf("chat service impl send to AI method error: %w", err)
+	}
+
+	prompt := s.cfg.EnglishEvaluationPrompt
+
+	mainObjective := s.cfg.BasicConversationMainObjective
+	mainRule := strings.ReplaceAll(s.cfg.BasicConversationMainRule, "{{topic}}", room.Topic)
+
+	switch room.RoomType {
+	case "roleplay", "scenario-based":
+		mainObjective = s.cfg.RolePlayModeMainObjective
+		mainRule = strings.ReplaceAll(s.cfg.ScenarioModeMainRule, "{{topic}}", room.Topic)
+		mainRule = strings.ReplaceAll(mainRule, "{{scenario}}", room.Topic)
+	}
+
+	prompt = strings.ReplaceAll(prompt, "{{main_rule}}", mainRule)
+
+	replacer := strings.NewReplacer("{{topic}}", room.Topic, "{{main_objective}}", mainObjective, "{{alternative_version}}", strconv.FormatBool(aiConfig.AlternativeVersion), "{{alternative_count}}", strconv.Itoa(aiConfig.NumOfAlternativeVersion), "{{cultural_context}}", aiConfig.CulturalContext, "{{paraphrase_version}}", strconv.FormatBool(aiConfig.ParaphraseVersion), "{{follow_up_question}}", "true")
 	
-	
-	// Implementation of streaming chat logic goes here
-	return s.aiChatClient.ChatStream(ctx, systemPrompt, messages, func(chunk string) error {
-		
-		// Handle each chunk of the streamed response
-		onChunk(messageId, chunk)
-		
-		return nil
+	previousMessages, err := s.chatRepo.FindRecentMessages(ctx, sessionId, 25)
 
-	}, func(fullSentences string) error {
+	if err != nil {
+		return nil, fmt.Errorf("chat service impl send to AI method error: %w", err)
+	}
 
-		if(saveRequestMessage){
-			// Handle completion of the stream
-			err := s.chatRepo.Create(ctx, &models.Chat{
-				Message: message,
-				SessionRoomId: sessionId,
-				Role: "user",
-				ReceivedTime: gotMessageTime,
-				CreatedAt: gotMessageTime,
-				UpdatedAt: gotMessageTime,
-			})
+	var englishEvaluationResponse dto.EnglishEvaluationResponseDto
 
-			if err != nil {	
-				return apperr.Internal(fmt.Errorf("chat service chat stream on finish: %w", err))
-			}
-		}
+	err = s.aiChatClient.GenerateAnswerWithStructuredOutput(ctx, replacer.Replace(prompt), userResponse, previousMessages, "english_evaluation", dto.EnglishEvaluationResponsJSON, &englishEvaluationResponse)
 
-		err = s.chatRepo.Create(ctx, &models.Chat{
-			Role: "assistant",
-			Message: fullSentences,
+	if err != nil {
+		return nil, fmt.Errorf("chat service impl SendToAi method error: %w", err)
+	}
+
+	messages := []*models.Chat{
+		{
+			Message: userResponse,
 			SessionRoomId: sessionId,
-			ReceivedTime: time.Now(),
+			Role: "user",
+			CreatedAt: userTimeResponse,
+			UpdatedAt: userTimeResponse,
+		},
+		{
+			Message: englishEvaluationResponse.Reply,
+			SessionRoomId: sessionId,
+			Role: "assistant",
+			Evaluation: &englishEvaluationResponse,
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
-		})
+		},
+		
+	}
 
-		if err != nil {
-			return apperr.Internal(fmt.Errorf("chat service chat stream on finish: %w", err))
-		}
+	err = s.chatRepo.CreateBulk(ctx, messages)
 
-		return onFinish(fullSentences)
-	})
-}
+	if err != nil {
+		return nil, fmt.Errorf("chat service impl SendToAi method error: %w", err)
+	}
 
-func (s *chatService) FindRecentMessages(ctx context.Context, sessionId string, numLastMessages int32) ([]*models.Chat, error) {
-	return s.chatRepo.FindRecentMessages(ctx, sessionId, numLastMessages)
-}
+	return &englishEvaluationResponse, nil
+	
+}	
