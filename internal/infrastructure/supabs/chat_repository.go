@@ -13,11 +13,13 @@ import (
 
 type chatRepository struct {
 	spbase SupabaseClient
+	logger log.Logger
 }
 
 func NewChatRepository(spbase SupabaseClient, logger log.Logger) *chatRepository {
 	return &chatRepository{
 		spbase: spbase,
+		logger: logger,
 	}
 }
 
@@ -139,6 +141,7 @@ func (r *chatRepository) FindRecentMessages(ctx context.Context, sessionId strin
 	if err != nil {
 		return nil, apperr.Internal(fmt.Errorf("supabase chat repository find recent messages method error: %w", err))
 	}
+
 
 	return chats, nil
 }

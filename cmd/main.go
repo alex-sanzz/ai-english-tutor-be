@@ -122,7 +122,7 @@ func main() {
 	sessionRoomUseCase := usecase.NewSessionRoomUseCase(sessionRoomService)
 	sessionRoomHandler := handler.NewSessionRoomHandler(sessionRoomUseCase, sseBroker, logger)
 
-	chatService := service.NewChatService(chatRepository, openAiClient, sessionRoomRepository, logger, &cfg.Ai)
+	chatService := service.NewChatService(chatRepository, openAiClient, sessionRoomRepository, transcriptionService, logger, &cfg.Ai)
 	chatUseCase := usecase.NewAiChatUseCase(chatService, logger)
 	chatHandler := handler.NewMessageHandler(chatUseCase, logger)
 

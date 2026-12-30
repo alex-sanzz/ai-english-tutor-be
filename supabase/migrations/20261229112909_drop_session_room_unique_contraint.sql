@@ -1,0 +1,1 @@
+ALTER TABLE session_rooms DROP CONSTRAINT IF EXISTS unique_user_room_topic;

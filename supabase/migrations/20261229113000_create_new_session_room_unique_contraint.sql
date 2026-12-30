@@ -1,0 +1,1 @@
+ALTER TABLE session_rooms ADD CONSTRAINT unique_session_room_insert UNIQUE (user_id, room_type_id, topic, detailed_context);
